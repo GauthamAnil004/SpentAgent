@@ -208,7 +208,9 @@ const textsCss = (driver, selector) => driver.executeScript(
   "return Array.prototype.map.call(document.querySelectorAll(arguments[0]), function(e){return e.textContent.trim();});",
   selector);
 
-const todayISO = (driver) => driver.executeScript("return new Date().toISOString().split('T')[0];");
+// Local calendar date (the app defaults its date fields to the user's local day, not the UTC day).
+const todayISO = (driver) => driver.executeScript(
+  "var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');");
 
 // ----------------------------------------------------------------- input ---
 async function typeInto(driver, id, val) {

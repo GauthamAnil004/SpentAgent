@@ -5,6 +5,19 @@ let currentTransactionId = null;
 let receiptFile = null;
 let policyFile = null;
 
+// Escape text before it is placed inside an HTML string (prevents script injection).
+function escapeHtml(value) {
+    return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Today's date in the user's LOCAL time zone as YYYY-MM-DD (toISOString() would use UTC).
+function localToday() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 // Setup Event Listeners
 document.addEventListener('DOMContentLoaded', () => {
     setupDragAndDrop('receipt-upload-area', 'receipt-input', handleReceiptSelect);
@@ -228,9 +241,9 @@ async function loadXAIReasoning(transactionId) {
                 const card = document.createElement('div');
                 card.className = 'step-card';
                 card.innerHTML = `
-                    <div class="step-header">Step ${step.step_number}</div>
-                    <div class="step-obs"><strong>Observation:</strong> ${step.observation}</div>
-                    <div class="step-con"><strong>Conclusion:</strong> ${step.conclusion}</div>
+                    <div class="step-header">Step ${escapeHtml(step.step_number)}</div>
+                    <div class="step-obs"><strong>Observation:</strong> ${escapeHtml(step.observation)}</div>
+                    <div class="step-con"><strong>Conclusion:</strong> ${escapeHtml(step.conclusion)}</div>
                 `;
                 stepsContainer.appendChild(card);
             });
@@ -389,7 +402,7 @@ function switchTab(tabId, event) {
 
 // Ensure date inputs default to today
 document.addEventListener('DOMContentLoaded', () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = localToday();
     const expenseDate = document.getElementById('expense-date');
     if (expenseDate) expenseDate.value = today;
     const ledgerDate = document.getElementById('ledger-date');
@@ -410,11 +423,11 @@ async function loadExpenses() {
             list.innerHTML += `
                 <div class="list-card">
                     <div class="list-card-details">
-                        <div class="list-card-title">${exp.category} - $${exp.amount.toFixed(2)}</div>
-                        <div class="list-card-subtitle">${exp.date} | ${exp.description || 'No description'}</div>
+                        <div class="list-card-title">${escapeHtml(exp.category)} - $${exp.amount.toFixed(2)}</div>
+                        <div class="list-card-subtitle">${escapeHtml(exp.date)} | ${escapeHtml(exp.description || 'No description')}</div>
                     </div>
                     <div class="list-card-actions">
-                        <button class="remove-btn" onclick="deleteExpense(${exp.id})">Delete</button>
+                        <button class="remove-btn" onclick="deleteExpense(${Number(exp.id)})">Delete</button>
                     </div>
                 </div>
             `;
@@ -432,13 +445,18 @@ async function addExpense() {
     const date = document.getElementById('expense-date').value;
     
     if (!amount || !date) return showError("Amount and Date are required");
+    if (!(parseFloat(amount) > 0)) return showError("Amount must be greater than zero");
     
     try {
-        await fetch(`${API_BASE}/personal/add-expense`, {
+        const response = await fetch(`${API_BASE}/personal/add-expense`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({amount: parseFloat(amount), category, description: desc, date})
         });
+        if (response && response.ok === false) {
+            const errData = await response.json().catch(() => ({}));
+            return showError(errData.detail || 'Failed to add expense');
+        }
         document.getElementById('expense-amount').value = '';
         document.getElementById('expense-desc').value = '';
         loadExpenses();
@@ -509,22 +527,22 @@ async function loadLedgerRecords() {
                     : '<span style="background:#f57f17;color:#fff;padding:2px 8px;border-radius:20px;font-size:11px;">PENDING</span>';
                 html += '<div style="background:#131929;border:1px solid #1e2d45;border-radius:12px;padding:16px;margin-bottom:12px;">';
                 html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">';
-                html += '<span style="font-weight:600;color:#fff;font-size:15px;">' + r.friend_name + '</span>';
+                html += '<span style="font-weight:600;color:#fff;font-size:15px;">' + escapeHtml(r.friend_name) + '</span>';
                 html += '<span style="color:#fff;font-weight:700;font-size:16px;">$' + r.amount.toFixed(2) + '</span></div>';
                 html += '<div style="display:flex;gap:8px;margin-bottom:8px;">' + typeBadge + statusBadge + '</div>';
-                html += '<div style="color:#aaa;font-size:13px;margin-bottom:4px;">' + (r.description || 'No description') + '</div>';
-                html += '<div style="color:#aaa;font-size:12px;">' + r.date + ' ? Expected: ' + (r.expected_return_date || 'N/A') + '</div>';
+                html += '<div style="color:#aaa;font-size:13px;margin-bottom:4px;">' + escapeHtml(r.description || 'No description') + '</div>';
+                html += '<div style="color:#aaa;font-size:12px;">' + escapeHtml(r.date) + ' ? Expected: ' + escapeHtml(r.expected_return_date || 'N/A') + '</div>';
                 html += '<div style="display:flex;gap:8px;margin-top:12px;">';
                 if (r.status === 'pending') {
-                    html += '<button onclick="settleLedger(' + r.id + ')" style="flex:1;padding:8px;background:#1b5e20;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:12px;">Mark Settled</button>';
+                    html += '<button onclick="settleLedger(' + Number(r.id) + ')" style="flex:1;padding:8px;background:#1b5e20;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:12px;">Mark Settled</button>';
                 }
-                html += '<button onclick="deleteLedger(' + r.id + ')" style="flex:1;padding:8px;background:#b71c1c;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:12px;">Delete</button>';
+                html += '<button onclick="deleteLedger(' + Number(r.id) + ')" style="flex:1;padding:8px;background:#b71c1c;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:12px;">Delete</button>';
                 html += '</div></div>';
             });
         }
         container.innerHTML = html;
     } catch (err) {
-        container.innerHTML = '<p style="color:#E53935;">Failed to load records: ' + err.message + '</p>';
+        container.innerHTML = '<p style="color:#E53935;">Failed to load records: ' + escapeHtml(err.message) + '</p>';
     }
 }
 
@@ -551,6 +569,10 @@ async function addLedgerEntry() {
 
     if (!name || !amount || !date) {
         showError('Please fill in Friend Name, Amount and Date.');
+        return;
+    }
+    if (amount < 0) {
+        showError('Amount must be greater than zero.');
         return;
     }
 
