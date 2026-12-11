@@ -16,6 +16,10 @@
             <button onclick="navigate('tracker'); loadExpenses()" class="nav-btn" id="nav-tracker">💰 Tracker</button>
             <button onclick="navigate('ledger'); showLedgerRecords()" class="nav-btn" id="nav-ledger">👥 Friend Ledger</button>
         </div>
+        <div class="account-area">
+            <span id="account-name" class="account-name hidden"></span>
+            <button id="account-btn" class="account-btn" type="button">Sign in</button>
+        </div>
     </nav>
 
     <main class="container">
@@ -276,6 +280,32 @@
             </div>
         </div>
     </main>
+
+    <!-- Sign-in / Register dialog (Expense Tracker and Friend Ledger need an account) -->
+    <div id="auth-modal" class="auth-modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+        <div class="auth-card">
+            <button id="auth-close-btn" class="auth-close" type="button" aria-label="Close sign-in dialog">×</button>
+            <h2 id="auth-title">Sign in to SpendAgent</h2>
+            <p id="auth-reason" class="auth-reason hidden"></p>
+            <form id="auth-form" novalidate>
+                <div class="form-group hidden" id="auth-name-group">
+                    <label for="auth-name">Name</label>
+                    <input type="text" id="auth-name" autocomplete="name" placeholder="e.g. Alex Smith">
+                </div>
+                <div class="form-group">
+                    <label for="auth-email">Email</label>
+                    <input type="email" id="auth-email" autocomplete="email" placeholder="you@example.com">
+                </div>
+                <div class="form-group">
+                    <label for="auth-password">Password</label>
+                    <input type="password" id="auth-password" autocomplete="current-password" placeholder="At least 8 characters">
+                </div>
+                <p id="auth-error" class="auth-error hidden" role="alert"></p>
+                <button type="submit" id="auth-submit-btn" class="primary-btn">Sign in</button>
+            </form>
+            <button type="button" id="auth-switch-btn" class="link-btn">New here? Create an account</button>
+        </div>
+    </div>
 
     <!-- Chatbot Widget -->
     <div id="chatbot-widget">

@@ -1,30 +1,35 @@
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, HTTPException, Header
+from pydantic import BaseModel, EmailStr, Field, StringConstraints
+from typing import Annotated
 from jose import jwt, JWTError
 import os
 import hashlib
-import bcrypt
-import sqlite3
-from datetime import datetime, timedelta, timezone
-import random
+import logging
+import secrets
 import string
-import aiosmtplib
-from email.message import EmailMessage
+from datetime import datetime, timedelta, timezone
+import bcrypt
 from db.database import get_connection
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["auth"])
 
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "your-secret-key")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY") or "spendagent_jwt_2026_xK9mP3qR7vL"
+if not os.getenv("JWT_SECRET_KEY"):
+    logger.warning("JWT_SECRET_KEY is not set; falling back to the default key in the source code. "
+                   "Set JWT_SECRET_KEY in the environment so tokens cannot be forged.")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 24 * 60
+MIN_PASSWORD_LENGTH = 8
 
-GMAIL_ADDRESS = os.getenv("GMAIL_ADDRESS")
-GMAIL_APP_PASSWORD = os.getenv("GMAIL_APP_PASSWORD")
+Password = Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH)]
+
 
 class RegisterRequest(BaseModel):
-    name: str
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     email: EmailStr
-    password: str
+    password: Password
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -39,153 +44,170 @@ class VerifyOtpRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     reset_token: str
-    new_password: str
+    new_password: Password
 
 
-def _sha256_hash(password: str) -> bytes:
-    """Pre-hash password with SHA256 to avoid bcrypt 72-byte limit on Python 3.14."""
-    return hashlib.sha256(password.encode("utf-8")).digest()
+def _prehash(password: str) -> bytes:
+    """SHA-256 hex digest (64 ASCII bytes) of the password, so bcrypt's 72-byte
+    input limit never truncates long passwords. This is the scheme the deployed
+    service stores; changing it would lock out every existing user."""
+    return hashlib.sha256(password.encode("utf-8")).hexdigest().encode("ascii")
 
 
 def get_password_hash(password: str) -> str:
-    """Hash password: SHA256 first, then bcrypt. Safe on Python 3.14."""
-    sha_bytes = _sha256_hash(password)
-    # bcrypt expects bytes; sha256 digest is always 32 bytes (well under 72)
-    hashed = bcrypt.hashpw(sha_bytes, bcrypt.gensalt())
-    return hashed.decode("utf-8")
+    return bcrypt.hashpw(_prehash(password), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify password against stored hash."""
-    sha_bytes = _sha256_hash(plain_password)
-    return bcrypt.checkpw(sha_bytes, hashed_password.encode("utf-8"))
+    try:
+        return bcrypt.checkpw(_prehash(plain_password), hashed_password.encode("utf-8"))
+    except ValueError:
+        # Malformed stored hash
+        return False
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None):
     to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.now(timezone.utc) + expires_delta
-    else:
-        expire = datetime.now(timezone.utc) + timedelta(minutes=15)
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=15))
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=ALGORITHM)
+
+
+def get_current_user_id(authorization: str = Header(None)) -> int:
+    """
+    FastAPI dependency: validates the "Authorization: Bearer <token>" header
+    and returns the id of the logged-in user. Raises 401 if the header is
+    missing or malformed, the token is invalid, expired or a password-reset
+    token, or the user no longer exists.
+    """
+    if not authorization:
+        raise HTTPException(status_code=401, detail="Authorization header missing")
+
+    parts = authorization.split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Invalid Authorization header format. Expected 'Bearer <token>'")
+
+    try:
+        payload = jwt.decode(parts[1], JWT_SECRET_KEY, algorithms=[ALGORITHM])
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    email = payload.get("sub")
+    if not email or payload.get("type") == "reset":
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+        user = cursor.fetchone()
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Authenticated user not found")
+
+    return user["id"]
 
 
 @router.post("/auth/register")
 def register(req: RegisterRequest):
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id FROM users WHERE email = ?", (req.email,))
-    if cursor.fetchone():
-        conn.close()
-        raise HTTPException(status_code=400, detail="Email already registered")
-
     hashed_password = get_password_hash(req.password)
-    cursor.execute(
-        "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-        (req.name, req.email, hashed_password)
-    )
-    conn.commit()
-    conn.close()
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO users (name, email, password_hash) VALUES (%s, %s, %s) "
+            "ON CONFLICT (email) DO NOTHING RETURNING id",
+            (req.name, req.email, hashed_password)
+        )
+        created = cursor.fetchone()
+
+    if not created:
+        raise HTTPException(status_code=400, detail="Email already registered")
     return {"message": "Account created successfully"}
 
 
 @router.post("/auth/login")
 def login(req: LoginRequest):
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT name, email, password_hash FROM users WHERE email = ?", (req.email,))
-    user = cursor.fetchone()
-    conn.close()
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT name, email, password_hash FROM users WHERE email = %s", (req.email,))
+        user = cursor.fetchone()
 
     if not user or not verify_password(req.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(
-        data={"sub": user["email"], "name": user["name"]}, expires_delta=access_token_expires
+        data={"sub": user["email"], "name": user["name"]},
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-
     return {"access_token": access_token, "token_type": "bearer", "name": user["name"]}
 
 
 async def send_otp_email(email: str, otp: str):
-    if not GMAIL_ADDRESS or not GMAIL_APP_PASSWORD:
-        print("Warning: SMTP credentials not set. OTP generated:", otp)
+    # Render blocks outbound SMTP, so mail goes through the Resend HTTP API.
+    api_key = os.getenv("RESEND_API_KEY")
+    if not api_key:
+        logger.warning("RESEND_API_KEY not set; OTP email to %s was not sent.", email)
         return
 
-    message = EmailMessage()
-    message["From"] = GMAIL_ADDRESS
-    message["To"] = email
-    message["Subject"] = "SpendAgent - Your OTP Code"
-    message.set_content(f"Your OTP is: {otp}. Valid for 10 minutes.")
-
+    import httpx
     try:
-        await aiosmtplib.send(
-            message,
-            hostname="smtp.gmail.com",
-            port=465,
-            use_tls=True,
-            username=GMAIL_ADDRESS,
-            password=GMAIL_APP_PASSWORD,
-        )
-    except Exception as e:
-        print(f"Failed to send email: {e}")
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": "SpendAgent <onboarding@resend.dev>",
+                    "to": [email],
+                    "subject": "SpendAgent - Your OTP Code",
+                    "text": f"Your OTP is: {otp}. Valid for 10 minutes.",
+                },
+            )
+        if response.status_code >= 400:
+            logger.error("Failed to send OTP email: %s %s", response.status_code, response.text)
+    except Exception:
+        logger.exception("Failed to send OTP email")
 
 
 @router.post("/auth/forgot-password")
 async def forgot_password(req: ForgotPasswordRequest):
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id FROM users WHERE email = ?", (req.email,))
-    if not cursor.fetchone():
-        conn.close()
-        raise HTTPException(status_code=404, detail="User not found")
-
-    otp = ''.join(random.choices(string.digits, k=6))
+    otp = "".join(secrets.choice(string.digits) for _ in range(6))
     expiry = datetime.now() + timedelta(minutes=10)
 
-    cursor.execute(
-        "INSERT INTO otps (email, otp_code, expiry) VALUES (?, ?, ?)",
-        (req.email, otp, expiry.strftime("%Y-%m-%d %H:%M:%S"))
-    )
-    conn.commit()
-    conn.close()
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT id FROM users WHERE email = %s", (req.email,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="User not found")
+        cursor.execute(
+            "INSERT INTO otps (email, otp_code, expiry) VALUES (%s, %s, %s)",
+            (req.email, otp, expiry)
+        )
 
     await send_otp_email(req.email, otp)
-
     return {"message": "OTP sent to your email"}
 
 
 @router.post("/auth/verify-otp")
 def verify_otp(req: VerifyOtpRequest):
-    conn = get_connection()
-    cursor = conn.cursor()
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT id, expiry FROM otps WHERE email = %s AND otp_code = %s AND used = 0 ORDER BY created_at DESC LIMIT 1",
+            (req.email, req.otp)
+        )
+        otp_record = cursor.fetchone()
+        if not otp_record:
+            raise HTTPException(status_code=400, detail="Invalid OTP")
 
-    cursor.execute(
-        "SELECT id, expiry FROM otps WHERE email = ? AND otp_code = ? AND used = 0 ORDER BY created_at DESC LIMIT 1",
-        (req.email, req.otp)
-    )
-    otp_record = cursor.fetchone()
+        expiry_time = otp_record["expiry"]
+        if isinstance(expiry_time, str):
+            expiry_time = datetime.strptime(expiry_time, "%Y-%m-%d %H:%M:%S")
+        now = datetime.now(expiry_time.tzinfo) if expiry_time.tzinfo else datetime.now()
+        if now > expiry_time:
+            raise HTTPException(status_code=400, detail="OTP expired")
 
-    if not otp_record:
-        conn.close()
-        raise HTTPException(status_code=400, detail="Invalid OTP")
-
-    expiry_time = datetime.strptime(otp_record["expiry"], "%Y-%m-%d %H:%M:%S")
-    if datetime.now() > expiry_time:
-        conn.close()
-        raise HTTPException(status_code=400, detail="OTP expired")
-
-    cursor.execute("UPDATE otps SET used = 1 WHERE id = ?", (otp_record["id"],))
-    conn.commit()
-    conn.close()
+        cursor.execute("UPDATE otps SET used = 1 WHERE id = %s", (otp_record["id"],))
 
     reset_token = create_access_token(
         data={"sub": req.email, "type": "reset"}, expires_delta=timedelta(minutes=15)
     )
-
     return {"message": "OTP verified", "reset_token": reset_token}
 
 
@@ -193,19 +215,15 @@ def verify_otp(req: VerifyOtpRequest):
 def reset_password(req: ResetPasswordRequest):
     try:
         payload = jwt.decode(req.reset_token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
-        email = payload.get("sub")
-        token_type = payload.get("type")
-        if email is None or token_type != "reset":
-            raise HTTPException(status_code=401, detail="Invalid token")
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
-    hashed_password = get_password_hash(req.new_password)
+    email = payload.get("sub")
+    if email is None or payload.get("type") != "reset":
+        raise HTTPException(status_code=401, detail="Invalid token")
 
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("UPDATE users SET password_hash = ? WHERE email = ?", (hashed_password, email))
-    conn.commit()
-    conn.close()
+    hashed_password = get_password_hash(req.new_password)
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute("UPDATE users SET password_hash = %s WHERE email = %s", (hashed_password, email))
 
     return {"message": "Password reset successfully"}

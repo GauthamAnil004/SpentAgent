@@ -22,11 +22,17 @@ h.suite('XAI Reasoning Panel', (ctx) => {
   };
 
   describe('Verdict', function () {
-    ['approved', 'flagged', 'rejected'].forEach((status) => {
-      it(`shows the "${status}" verdict badge`, async function () {
+    // The API only returns "approved" or "flagged" (D-11); any other verdict is
+    // shown as "flagged" (needs human review) so the UI has no unreachable states.
+    [
+      ['approved', 'approved'],
+      ['flagged', 'flagged'],
+      ['rejected', 'flagged'],
+    ].forEach(([status, shown]) => {
+      it(`shows the "${status}" verdict as a "${shown}" badge`, async function () {
         await openReasoning(xai({ status }));
-        assert.strictEqual(await h.text(ctx.driver, 'xai-badge'), status);
-        assert.ok(await h.hasClass(ctx.driver, 'xai-badge', status));
+        assert.strictEqual(await h.text(ctx.driver, 'xai-badge'), shown);
+        assert.ok(await h.hasClass(ctx.driver, 'xai-badge', shown));
         assert.ok(await h.hasClass(ctx.driver, 'xai-badge', 'large'));
       });
     });

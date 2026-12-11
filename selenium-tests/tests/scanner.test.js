@@ -16,6 +16,7 @@ const chrome = require('selenium-webdriver/chrome');
 const assert = require('assert');
 
 const { SITE_URL } = require('../lib/config');
+const { isDisplayed } = require('../lib/helpers');
 
 describe('SpendAgent live site - E2E', function () {
   this.timeout(30000);
@@ -48,7 +49,8 @@ describe('SpendAgent live site - E2E', function () {
            assert.strictEqual(title, 'SpendAgent');
 
             const hero = await driver.wait(until.elementLocated(By.css('.hero-logo')), 10000);
-           assert.ok(await hero.isDisplayed(), 'hero logo should be visible');
+           // The scanner screen fades in from opacity 0; wait for the fade to finish.
+           assert.ok(await isDisplayed(driver, hero), 'hero logo should be visible');
 
             const scannerScreen = await driver.wait(until.elementLocated(By.id('screen-scanner')), 10000);
            await driver.wait(async () => (await scannerScreen.getAttribute('class')).includes('active'), 10000);

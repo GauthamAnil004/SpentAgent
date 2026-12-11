@@ -69,7 +69,7 @@ h.suite('Homepage & Navigation', (ctx) => {
     it('shows the hero logo on the landing screen', async function () {
       await load();
       const hero = await ctx.driver.findElement(h.By.css('.hero-logo'));
-      assert.ok(await hero.isDisplayed());
+      assert.ok(await h.isDisplayed(ctx.driver, hero));
       assert.strictEqual((await h.textsCss(ctx.driver, '.hero-logo'))[0], 'SpendAgent');
     });
 
@@ -123,7 +123,7 @@ h.suite('Homepage & Navigation', (ctx) => {
       it(`#${id} is visible and enabled`, async function () {
         await load();
         const el = await h.byId(ctx.driver, id);
-        assert.ok(await el.isDisplayed());
+        assert.ok(await h.isDisplayed(ctx.driver, el));
         assert.ok(await el.isEnabled());
       });
     });

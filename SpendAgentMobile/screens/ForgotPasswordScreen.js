@@ -58,6 +58,10 @@ export default function ForgotPasswordScreen({ navigation }) {
       setError('Please enter a new password.');
       return;
     }
+    if (newPassword.length < 8) {
+      setError('Password should be at least 8 characters.');
+      return;
+    }
 
     setLoading(true);
     setError('');

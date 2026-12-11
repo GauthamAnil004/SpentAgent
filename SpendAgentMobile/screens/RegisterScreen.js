@@ -16,6 +16,10 @@ export default function RegisterScreen({ navigation }) {
       setError('Please fill in all fields.');
       return;
     }
+    if (password.length < 8) {
+      setError('Password should be at least 8 characters.');
+      return;
+    }
 
     setLoading(true);
     setError('');

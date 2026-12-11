@@ -2,7 +2,7 @@ import os
 import uuid
 import tempfile
 from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks
-from api.schemas import ReceiptUploadResponse, AuditTraceResponse
+from api.schemas import ReceiptUploadResponse, AuditTraceResponse, ComplianceVerdict
 from core.agent_orchestrator import evaluate_compliance
 from core.document_parser import parse_receipt_image
 from db.vector_service import vector_service
@@ -12,15 +12,26 @@ router = APIRouter()
 # In-memory store for audit traces (in production, use a real DB)
 audit_traces = {}
 
+# Handlers below are plain `def`: the LLM and vector-store calls block, so they
+# must run in FastAPI's worker threads rather than on the event loop.
+
+
+def normalize_verdict(status) -> str:
+    """The LLM returns free text; anything other than an explicit approval is flagged for review."""
+    if str(status or "").strip().lower() == ComplianceVerdict.APPROVED.value:
+        return ComplianceVerdict.APPROVED.value
+    return ComplianceVerdict.FLAGGED.value
+
+
 @router.post("/submit-receipt", response_model=ReceiptUploadResponse)
-async def submit_receipt(file: UploadFile = File(...)):
-    if not file.content_type.startswith("image/"):
+def submit_receipt(file: UploadFile = File(...)):
+    if not (file.content_type or "").startswith("image/"):
         raise HTTPException(status_code=400, detail="File must be an image.")
-    
+
     transaction_id = str(uuid.uuid4())
-    
+
     try:
-        image_data = await file.read()
+        image_data = file.file.read()
         
         # 1. Parse receipt metadata using Multimodal Vision
         try:
@@ -38,11 +49,12 @@ async def submit_receipt(file: UploadFile = File(...)):
         
         # 3. Evaluate compliance using CoT
         compliance_result = evaluate_compliance(receipt_data, policy_context)
-        
+        verdict = normalize_verdict(compliance_result.get("status"))
+
         # Store audit trace
         audit_traces[transaction_id] = {
             "transaction_id": transaction_id,
-            "status": compliance_result.get("status", "flagged"),
+            "status": verdict,
             "policy_citation": compliance_result.get("policy_citation", "N/A"),
             "reasoning": compliance_result.get("reasoning", "No reasoning provided"),
             "reasoning_steps": compliance_result.get("reasoning_steps", []),
@@ -51,23 +63,25 @@ async def submit_receipt(file: UploadFile = File(...)):
         
         return ReceiptUploadResponse(
             transaction_id=transaction_id,
-            status=compliance_result.get("status", "flagged"),
+            status=verdict,
             extracted_data=receipt_data,
             message="Receipt processed successfully."
         )
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
 @router.post("/upload-policy")
-async def upload_policy(file: UploadFile = File(...)):
-    if not file.filename.endswith(".pdf"):
+def upload_policy(file: UploadFile = File(...)):
+    if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF policies are supported.")
-    
+
     # Save uploaded file to a temporary location
     with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-        content = await file.read()
+        content = file.file.read()
         tmp.write(content)
         tmp_path = tmp.name
         
@@ -83,7 +97,7 @@ async def upload_policy(file: UploadFile = File(...)):
 
 
 @router.get("/get-xai-reasoning/{transaction_id}", response_model=AuditTraceResponse)
-async def get_xai_reasoning(transaction_id: str):
+def get_xai_reasoning(transaction_id: str):
     trace = audit_traces.get(transaction_id)
     if not trace:
         raise HTTPException(status_code=404, detail="Transaction ID not found.")
@@ -92,7 +106,7 @@ async def get_xai_reasoning(transaction_id: str):
 
 
 @router.post("/chat")
-async def chat(request: dict):
+def chat(request: dict):
     from core.agent_orchestrator import chat_with_agent
     message = request.get("message", "")
     response = chat_with_agent(message)

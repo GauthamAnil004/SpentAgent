@@ -285,12 +285,20 @@ h.suite('Receipt Scanner', (ctx) => {
       receipt: Object.assign({ transaction_id: 'txn-001', status: 'approved', extracted_data: extracted }, extra),
     });
 
-    ['approved', 'flagged', 'rejected', 'pending', 'manual_review'].forEach((status) => {
-      it(`shows the "${status}" verdict badge`, async function () {
+    // The API only returns "approved" or "flagged" (D-11); any other verdict is
+    // shown as "flagged" (needs human review) so the UI has no unreachable states.
+    [
+      ['approved', 'approved'],
+      ['flagged', 'flagged'],
+      ['rejected', 'flagged'],
+      ['pending', 'flagged'],
+      ['manual_review', 'flagged'],
+    ].forEach(([status, shown]) => {
+      it(`shows the "${status}" verdict as a "${shown}" badge`, async function () {
         await load(resultFor({ merchant: 'M', amount: 1, date: '2026-01-01', description: 'd' }, { status }));
         await h.submitReceiptAndWait(ctx.driver);
-        assert.strictEqual(await h.text(ctx.driver, 'result-badge'), status);
-        assert.ok(await h.hasClass(ctx.driver, 'result-badge', status), 'badge should carry the status class');
+        assert.strictEqual(await h.text(ctx.driver, 'result-badge'), shown);
+        assert.ok(await h.hasClass(ctx.driver, 'result-badge', shown), 'badge should carry the status class');
       });
     });
 

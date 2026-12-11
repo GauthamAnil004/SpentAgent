@@ -18,8 +18,196 @@ function localToday() {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
+// The API only ever returns "approved" or "flagged". Anything else (or nothing)
+// is shown as flagged, i.e. needing human review, so the UI has no dead states.
+function normalizeVerdict(status) {
+    return String(status || '').trim().toLowerCase() === 'approved' ? 'approved' : 'flagged';
+}
+
+// ----------------------------------------
+// Authentication
+// ----------------------------------------
+// The Expense Tracker and Friend Ledger endpoints need a logged-in user. The JWT
+// from /auth/login is kept in localStorage and sent as "Authorization: Bearer
+// <token>" on every protected call (authFetch). Calls are still made when signed
+// out; a 401 reply clears any stale session and opens the sign-in dialog.
+const TOKEN_KEY = 'spendagent_token';
+const USER_NAME_KEY = 'spendagent_user_name';
+const MIN_PASSWORD_LENGTH = 8;
+let authMode = 'login';
+
+function storageGet(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+}
+function storageSet(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ }
+}
+function storageRemove(key) {
+    try { window.localStorage.removeItem(key); } catch (e) { /* storage unavailable */ }
+}
+
+function getAuthToken() {
+    return storageGet(TOKEN_KEY);
+}
+
+function saveSession(token, name) {
+    storageSet(TOKEN_KEY, token);
+    storageSet(USER_NAME_KEY, name || '');
+    renderAccount();
+}
+
+function clearSession() {
+    storageRemove(TOKEN_KEY);
+    storageRemove(USER_NAME_KEY);
+    renderAccount();
+}
+
+function renderAccount() {
+    const btn = document.getElementById('account-btn');
+    const nameEl = document.getElementById('account-name');
+    if (!btn || !nameEl) return;
+    const signedIn = !!getAuthToken();
+    btn.textContent = signedIn ? 'Sign out' : 'Sign in';
+    nameEl.textContent = signedIn ? (storageGet(USER_NAME_KEY) || '') : '';
+    nameEl.classList.toggle('hidden', !nameEl.textContent);
+}
+
+// fetch() for endpoints that need a logged-in user.
+async function authFetch(url, options = {}) {
+    const headers = Object.assign({}, options.headers);
+    const token = getAuthToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(url, Object.assign({}, options, { headers }));
+    if (response && response.status === 401) {
+        clearSession();
+        openAuthModal('login', 'Please sign in to use the Expense Tracker and Friend Ledger.');
+    }
+    return response;
+}
+
+const SIGN_IN_PROMPT = '<p class="signin-prompt">Sign in to see your data.</p>';
+
+function openAuthModal(mode = 'login', reason = '') {
+    const modal = document.getElementById('auth-modal');
+    if (!modal) return;
+    setAuthMode(mode);
+    setAuthError('');
+    const reasonEl = document.getElementById('auth-reason');
+    reasonEl.textContent = reason;
+    reasonEl.classList.toggle('hidden', !reason);
+    modal.classList.remove('hidden');
+    document.getElementById(mode === 'register' ? 'auth-name' : 'auth-email').focus();
+}
+
+function closeAuthModal() {
+    const modal = document.getElementById('auth-modal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    document.getElementById('auth-password').value = '';
+}
+
+function setAuthMode(mode) {
+    authMode = mode === 'register' ? 'register' : 'login';
+    const register = authMode === 'register';
+    document.getElementById('auth-title').textContent = register ? 'Create your account' : 'Sign in to SpendAgent';
+    document.getElementById('auth-name-group').classList.toggle('hidden', !register);
+    document.getElementById('auth-submit-btn').textContent = register ? 'Create account' : 'Sign in';
+    document.getElementById('auth-switch-btn').textContent = register
+        ? 'Already have an account? Sign in'
+        : 'New here? Create an account';
+    document.getElementById('auth-password').setAttribute('autocomplete', register ? 'new-password' : 'current-password');
+}
+
+function setAuthError(message) {
+    const el = document.getElementById('auth-error');
+    el.textContent = message;
+    el.classList.toggle('hidden', !message);
+}
+
+async function errorDetail(response, fallback) {
+    const data = await response.json().catch(() => ({}));
+    return typeof data.detail === 'string' && data.detail ? data.detail : `${fallback} (${response.status})`;
+}
+
+async function submitAuth(event) {
+    if (event) event.preventDefault();
+    const name = document.getElementById('auth-name').value.trim();
+    const email = document.getElementById('auth-email').value.trim();
+    const password = document.getElementById('auth-password').value;
+
+    if (authMode === 'register' && !name) return setAuthError('Please enter your name.');
+    if (!email || !password) return setAuthError('Please enter your email and password.');
+    if (authMode === 'register' && password.length < MIN_PASSWORD_LENGTH) {
+        return setAuthError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+    }
+
+    const submitBtn = document.getElementById('auth-submit-btn');
+    submitBtn.disabled = true;
+    setAuthError('');
+    try {
+        const post = (path, body) => fetch(`${API_BASE}${path}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        if (authMode === 'register') {
+            const reg = await post('/auth/register', { name, email, password });
+            if (!reg.ok) throw new Error(await errorDetail(reg, 'Could not create the account'));
+        }
+        const res = await post('/auth/login', { email, password });
+        if (!res.ok) throw new Error(await errorDetail(res, 'Sign in failed'));
+        const data = await res.json();
+        saveSession(data.access_token, data.name);
+        closeAuthModal();
+        refreshProtectedScreens();
+    } catch (err) {
+        setAuthError(err.message || 'Something went wrong. Please try again.');
+    } finally {
+        submitBtn.disabled = false;
+    }
+}
+
+function signOut() {
+    clearSession();
+    document.getElementById('expense-list').innerHTML = SIGN_IN_PROMPT;
+    document.getElementById('total-spent').textContent = '$0.00';
+    document.getElementById('ledger-list').innerHTML = SIGN_IN_PROMPT;
+}
+
+// Reload whichever account-specific screen is open (after signing in).
+function refreshProtectedScreens() {
+    if (document.getElementById('screen-tracker').classList.contains('active')) loadExpenses();
+    if (document.getElementById('screen-ledger').classList.contains('active')) loadLedgerRecords();
+}
+
+function setupAuth() {
+    const accountBtn = document.getElementById('account-btn');
+    const modal = document.getElementById('auth-modal');
+    if (!accountBtn || !modal) return;
+
+    accountBtn.addEventListener('click', () => {
+        if (getAuthToken()) signOut();
+        else openAuthModal('login');
+    });
+    document.getElementById('auth-form').addEventListener('submit', submitAuth);
+    document.getElementById('auth-switch-btn').addEventListener('click', () => {
+        setAuthMode(authMode === 'login' ? 'register' : 'login');
+        setAuthError('');
+    });
+    document.getElementById('auth-close-btn').addEventListener('click', closeAuthModal);
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeAuthModal();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeAuthModal();
+    });
+    renderAccount();
+}
+
 // Setup Event Listeners
 document.addEventListener('DOMContentLoaded', () => {
+    setupAuth();
+
     setupDragAndDrop('receipt-upload-area', 'receipt-input', handleReceiptSelect);
     setupDragAndDrop('policy-upload-area', 'policy-input', handlePolicySelect);
 
@@ -172,7 +360,7 @@ async function submitReceipt() {
         currentTransactionId = data.transaction_id;
         
         // Populate Result
-        const status = data.status.toLowerCase();
+        const status = normalizeVerdict(data.status);
         const badge = document.getElementById('result-badge');
         badge.textContent = status;
         badge.className = `badge ${status}`;
@@ -216,7 +404,7 @@ async function loadXAIReasoning(transactionId) {
         const data = await response.json();
 
         // Verdict Badge
-        const status = data.status.toLowerCase();
+        const status = normalizeVerdict(data.status);
         const badge = document.getElementById('xai-badge');
         badge.textContent = status;
         badge.className = `badge large ${status}`;
@@ -412,9 +600,15 @@ document.addEventListener('DOMContentLoaded', () => {
 // Tracker Logic
 async function loadExpenses() {
     try {
-        const response = await fetch(`${API_BASE}/personal/expenses`);
-        const data = await response.json();
+        const response = await authFetch(`${API_BASE}/personal/expenses`);
         const list = document.getElementById('expense-list');
+        if (response.status === 401) {
+            list.innerHTML = SIGN_IN_PROMPT;
+            document.getElementById('total-spent').textContent = '$0.00';
+            return;
+        }
+        if (!response.ok) throw new Error(await errorDetail(response, 'Server Error'));
+        const data = await response.json();
         list.innerHTML = '';
         let total = 0;
         
@@ -448,7 +642,7 @@ async function addExpense() {
     if (!(parseFloat(amount) > 0)) return showError("Amount must be greater than zero");
     
     try {
-        const response = await fetch(`${API_BASE}/personal/add-expense`, {
+        const response = await authFetch(`${API_BASE}/personal/add-expense`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({amount: parseFloat(amount), category, description: desc, date})
@@ -467,7 +661,9 @@ async function addExpense() {
 
 async function deleteExpense(id) {
     try {
-        await fetch(`${API_BASE}/personal/expense/${id}`, { method: 'DELETE' });
+        const response = await authFetch(`${API_BASE}/personal/expense/${id}`, { method: 'DELETE' });
+        if (response.status === 401) return;
+        if (!response.ok) return showError(await errorDetail(response, 'Failed to delete expense'));
         loadExpenses();
     } catch (e) {
         showError("Failed to delete expense");
@@ -484,7 +680,9 @@ async function getAnalysis() {
     resultDiv.classList.add('hidden');
     
     try {
-        const response = await fetch(`${API_BASE}/personal/analyze`);
+        const response = await authFetch(`${API_BASE}/personal/analyze`);
+        if (response.status === 401) return;
+        if (!response.ok) return showError(await errorDetail(response, 'Failed to load analysis'));
         const data = await response.json();
         textDiv.textContent = data.analysis;
         resultDiv.classList.remove('hidden');
@@ -503,7 +701,12 @@ async function loadLedgerRecords() {
     container.innerHTML = '<p style="color:#888;">Loading...</p>';
 
     try {
-        const response = await fetch('https://spentagent-api.onrender.com/api/ledger/records');
+        const response = await authFetch(`${API_BASE}/ledger/records`);
+        if (response.status === 401) {
+            container.innerHTML = SIGN_IN_PROMPT;
+            return;
+        }
+        if (!response.ok) throw new Error(await errorDetail(response, 'Server Error'));
         const data = await response.json();
         const records = data.records || [];
 
@@ -547,13 +750,25 @@ async function loadLedgerRecords() {
 }
 
 async function settleLedger(id) {
-    await fetch('https://spentagent-api.onrender.com/api/ledger/settle/' + id, { method: 'PATCH' });
-    loadLedgerRecords();
+    try {
+        const response = await authFetch(`${API_BASE}/ledger/settle/${id}`, { method: 'PATCH' });
+        if (response.status === 401) return;
+        if (!response.ok) return showError(await errorDetail(response, 'Failed to settle entry'));
+        loadLedgerRecords();
+    } catch (err) {
+        showError('Failed to settle entry: ' + err.message);
+    }
 }
 
 async function deleteLedger(id) {
-    await fetch('https://spentagent-api.onrender.com/api/ledger/delete/' + id, { method: 'DELETE' });
-    loadLedgerRecords();
+    try {
+        const response = await authFetch(`${API_BASE}/ledger/delete/${id}`, { method: 'DELETE' });
+        if (response.status === 401) return;
+        if (!response.ok) return showError(await errorDetail(response, 'Failed to delete entry'));
+        loadLedgerRecords();
+    } catch (err) {
+        showError('Failed to delete entry: ' + err.message);
+    }
 }
 
 // Fix: alias for ledger container id mismatch
@@ -577,7 +792,7 @@ async function addLedgerEntry() {
     }
 
     try {
-        const response = await fetch('https://spentagent-api.onrender.com/api/ledger/add', {
+        const response = await authFetch(`${API_BASE}/ledger/add`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

@@ -272,3 +272,60 @@ describe('Validation and safety rules', () => {
     assert.strictEqual($(w, 'ledger-list').querySelector('img'), null, 'friend name was injected as an <img> element');
   });
 });
+
+// ---- Sign-in and verdicts (D-02, D-11)
+describe('Authentication and verdicts', () => {
+  const headerOf = (call) => ((call[1] || {}).headers || {}).Authorization;
+
+  it('UT-FE-46 sends the stored token as a Bearer header on protected calls', async () => {
+    const w = load(); w.localStorage.setItem('spendagent_token', 'tok-123');
+    await w.loadExpenses();
+    const c = w.__calls.find((x) => String(x[0]).endsWith('/personal/expenses'));
+    assert.strictEqual(headerOf(c), 'Bearer tok-123');
+  });
+  it('UT-FE-47 sends no Authorization header when signed out', async () => {
+    const w = load(); await w.loadLedgerRecords();
+    const c = w.__calls.find((x) => String(x[0]).endsWith('/ledger/records'));
+    assert.strictEqual(headerOf(c), undefined);
+  });
+  it('UT-FE-48 a 401 reply clears the stored session and opens the sign-in dialog', async () => {
+    const w = load({ fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ detail: 'Invalid or expired token' }) }) });
+    w.localStorage.setItem('spendagent_token', 'expired');
+    await w.loadExpenses();
+    assert.strictEqual(w.localStorage.getItem('spendagent_token'), null);
+    assert.ok(!has(w, 'auth-modal', 'hidden'));
+    assert.ok(/sign in/i.test($(w, 'expense-list').textContent));
+  });
+  it('UT-FE-49 signing in stores the token, shows the user and closes the dialog', async () => {
+    const w = load({ fetchImpl: async (url) => String(url).endsWith('/auth/login')
+      ? { ok: true, status: 200, json: async () => ({ access_token: 'new-tok', name: 'Alex' }) }
+      : { ok: true, status: 200, json: async () => ({ expenses: [], records: [] }) } });
+    w.openAuthModal('login');
+    $(w, 'auth-email').value = 'alex@example.com'; $(w, 'auth-password').value = 'Secret@123';
+    await w.submitAuth();
+    assert.strictEqual(w.localStorage.getItem('spendagent_token'), 'new-tok');
+    assert.strictEqual($(w, 'account-name').textContent, 'Alex');
+    assert.strictEqual($(w, 'account-btn').textContent, 'Sign out');
+    assert.ok(has(w, 'auth-modal', 'hidden'));
+  });
+  it('UT-FE-50 registration rejects a password shorter than 8 characters without calling the API', async () => {
+    const w = load(); w.openAuthModal('register');
+    $(w, 'auth-name').value = 'Alex'; $(w, 'auth-email').value = 'alex@example.com'; $(w, 'auth-password').value = 'short';
+    await w.submitAuth();
+    assert.ok(/at least 8/i.test($(w, 'auth-error').textContent));
+    assert.ok(!w.__calls.some((c) => String(c[0]).includes('/auth/')));
+  });
+  it('UT-FE-51 a failed sign-in shows the server message in the dialog', async () => {
+    const w = load({ fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ detail: 'Invalid email or password' }) }) });
+    w.openAuthModal('login');
+    $(w, 'auth-email').value = 'a@b.com'; $(w, 'auth-password').value = 'wrong-pass';
+    await w.submitAuth();
+    assert.strictEqual($(w, 'auth-error').textContent, 'Invalid email or password');
+    assert.ok(!has(w, 'auth-modal', 'hidden'));
+  });
+  it('UT-FE-52 shows only the two verdicts the API can return', () => {
+    const w = load();
+    assert.deepStrictEqual(['approved', 'APPROVED', 'flagged', 'rejected', 'pending', 'manual_review', undefined].map(w.normalizeVerdict),
+      ['approved', 'approved', 'flagged', 'flagged', 'flagged', 'flagged', 'flagged']);
+  });
+});

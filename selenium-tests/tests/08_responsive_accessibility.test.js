@@ -42,7 +42,7 @@ h.suite('Responsive Layout & Accessibility', (ctx) => {
       it(`renders the hero and upload area on a ${label} (${width}x${height})`, async function () {
         await h.setViewport(ctx.driver, width, height);
         await load();
-        assert.ok(await (await ctx.driver.findElement(h.By.css('.hero-logo'))).isDisplayed());
+        assert.ok(await h.isDisplayed(ctx.driver, await ctx.driver.findElement(h.By.css('.hero-logo'))));
         assert.ok(await h.isDisplayed(ctx.driver, 'receipt-upload-area'));
       });
 

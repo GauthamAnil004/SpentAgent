@@ -140,10 +140,10 @@ def test_ut_be_27_create_access_token_does_not_modify_its_input():
 # ---------------- Request models ----------------
 def test_ut_be_28_register_rejects_an_invalid_email():
     with pytest.raises(ValidationError):
-        auth.RegisterRequest(name="A", email="not-an-email", password="x")
+        auth.RegisterRequest(name="A", email="not-an-email", password="Secret@123")
 
 def test_ut_be_29_register_accepts_a_valid_request():
-    r = auth.RegisterRequest(name="A", email="a@example.com", password="x")
+    r = auth.RegisterRequest(name="A", email="a@example.com", password="Secret@123")
     assert r.email == "a@example.com"
 
 def test_ut_be_30_login_requires_a_password():
@@ -162,3 +162,37 @@ def test_ut_be_33_register_enforces_a_minimum_password_length():
     # Expected rule: weak passwords such as a single character should be rejected.
     with pytest.raises(ValidationError):
         auth.RegisterRequest(name="A", email="a@example.com", password="x")
+
+
+# ---------------- Rules added with the D-06 / D-02 fixes ----------------
+def test_ut_be_34_register_accepts_exactly_the_minimum_password_length():
+    r = auth.RegisterRequest(name="A", email="a@example.com", password="x" * auth.MIN_PASSWORD_LENGTH)
+    assert len(r.password) == 8
+
+def test_ut_be_35_register_rejects_a_blank_name():
+    with pytest.raises(ValidationError):
+        auth.RegisterRequest(name="   ", email="a@example.com", password="Secret@123")
+
+def test_ut_be_36_register_strips_surrounding_spaces_from_the_name():
+    assert auth.RegisterRequest(name="  Alex  ", email="a@example.com", password="Secret@123").name == "Alex"
+
+def test_ut_be_37_reset_password_enforces_the_minimum_length():
+    with pytest.raises(ValidationError):
+        auth.ResetPasswordRequest(reset_token="t", new_password="short")
+
+def test_ut_be_38_protected_routes_reject_a_missing_authorization_header():
+    with pytest.raises(auth.HTTPException) as e:
+        auth.get_current_user_id(None)
+    assert e.value.status_code == 401
+
+def test_ut_be_39_protected_routes_reject_a_password_reset_token():
+    tok = auth.create_access_token({"sub": "a@b.com", "type": "reset"}, timedelta(minutes=5))
+    with pytest.raises(auth.HTTPException) as e:
+        auth.get_current_user_id(f"Bearer {tok}")
+    assert e.value.status_code == 401
+
+def test_ut_be_40_stored_hash_scheme_matches_the_deployed_service():
+    # Hashes are bcrypt(sha256(password).hexdigest()); a different scheme would lock out existing users.
+    import bcrypt, hashlib
+    legacy = bcrypt.hashpw(hashlib.sha256(b"Secret@123").hexdigest().encode(), bcrypt.gensalt()).decode()
+    assert auth.verify_password("Secret@123", legacy)

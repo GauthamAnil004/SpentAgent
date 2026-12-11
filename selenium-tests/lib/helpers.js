@@ -186,20 +186,37 @@ const isHiddenClass = (driver, id) => hasClass(driver, id, 'hidden');
 const exists = (driver, id) => driver.executeScript(
   "return !!document.getElementById(arguments[0]);", id);
 
-// "Displayed" = actually rendered: not display:none / visibility:hidden on the
-// element or any ancestor, and has a non-zero box. Unlike WebElement.isDisplayed()
-// this ignores opacity, so elements that fade in (result card, chat panel,
-// tab content) are not reported as hidden during their entry animation.
-const isDisplayed = (driver, id) => driver.executeScript(`
-  var el = document.getElementById(arguments[0]);
-  if (!el) return false;
+// "Displayed" = visible to the user: rendered (not display:none /
+// visibility:hidden on the element or any ancestor, non-zero box) and faded in.
+// Screens, the result card, the chat panel and tab content enter with CSS
+// animations that start at opacity 0, so an element that is rendered but
+// still fading in ('fading': effective opacity <= 0.9 while an animation runs
+// on it or an ancestor) is polled until the fade finishes. An element that is
+// not rendered returns false at once, so negative checks stay fast.
+const VISIBILITY_STATE = `
+  // arguments[0] is an element id or a WebElement (found with any locator).
+  var el = typeof arguments[0] === 'string' ? document.getElementById(arguments[0]) : arguments[0];
+  if (!el) return 'hidden';
+  var opacity = 1, animating = false;
   for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
     var cs = getComputedStyle(n);
-    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    if (cs.display === 'none' || cs.visibility === 'hidden') return 'hidden';
+    opacity *= parseFloat(cs.opacity);
+    if (n.getAnimations().some(function (a) { return a.playState === 'running' || a.playState === 'pending'; })) animating = true;
   }
   var r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0;
-`, id);
+  if (!(r.width > 0 && r.height > 0)) return 'hidden';
+  return animating && opacity <= 0.9 ? 'fading' : 'visible';
+`;
+
+async function isDisplayed(driver, id, timeout = 3000) { // id: element id or WebElement
+  let state = await driver.executeScript(VISIBILITY_STATE, id);
+  if (state === 'fading') {
+    await driver.wait(async () => (state = await driver.executeScript(VISIBILITY_STATE, id)) !== 'fading', timeout)
+      .catch(() => { /* still fading after the timeout: report it as not displayed */ });
+  }
+  return state === 'visible';
+}
 
 const countCss = (driver, selector) => driver.executeScript(
   "return document.querySelectorAll(arguments[0]).length;", selector);
