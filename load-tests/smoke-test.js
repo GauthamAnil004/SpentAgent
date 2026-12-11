@@ -13,6 +13,25 @@ import { check, sleep } from 'k6';
 
 const BASE_URL = __ENV.BASE_URL || 'https://spentagent-api.onrender.com';
 
+// The expenses and ledger endpoints now require a login token. With LOAD_EMAIL and
+// LOAD_PASSWORD set, the test logs in once and expects 200 from them. Without
+// credentials (as in CI) it checks the API correctly answers 401 and does not
+// count those expected 401s as failures.
+const EMAIL = __ENV.LOAD_EMAIL;
+const PASSWORD = __ENV.LOAD_PASSWORD;
+const AUTHED = !!(EMAIL && PASSWORD);
+if (!AUTHED) {
+  http.setResponseCallback(http.expectedStatuses({ min: 200, max: 399 }, 401));
+}
+
+export function setup() {
+  if (!AUTHED) return { token: null };
+  const res = http.post(`${BASE_URL}/api/auth/login`,
+    JSON.stringify({ email: EMAIL, password: PASSWORD }),
+    { headers: { 'Content-Type': 'application/json' } });
+  return { token: res.json('access_token') };
+}
+
 export const options = {
   scenarios: {
     smoke: {
@@ -27,20 +46,22 @@ export const options = {
   },
 };
 
-export default function () {
+export default function (data) {
+  const params = data && data.token ? { headers: { Authorization: `Bearer ${data.token}` } } : {};
+  const protectedStatus = AUTHED ? 200 : 401;
   const health = http.get(`${BASE_URL}/`);
   check(health, {
     'health check status is 200': (r) => r.status === 200,
   });
 
-  const expenses = http.get(`${BASE_URL}/api/personal/expenses`);
+  const expenses = http.get(`${BASE_URL}/api/personal/expenses`, params);
   check(expenses, {
-    'expenses endpoint status is 200': (r) => r.status === 200,
+    'expenses endpoint status is as expected (200 with login, 401 without)': (r) => r.status === protectedStatus,
   });
 
-  const ledger = http.get(`${BASE_URL}/api/ledger/records`);
+  const ledger = http.get(`${BASE_URL}/api/ledger/records`, params);
   check(ledger, {
-    'ledger endpoint status is 200': (r) => r.status === 200,
+    'ledger endpoint status is as expected (200 with login, 401 without)': (r) => r.status === protectedStatus,
   });
 
   sleep(1);

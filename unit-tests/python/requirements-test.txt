@@ -1,0 +1,7 @@
+pytest
+pydantic
+python-jose[cryptography]
+bcrypt
+email-validator
+fastapi
+aiosmtplib

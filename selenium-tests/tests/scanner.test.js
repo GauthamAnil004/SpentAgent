@@ -15,7 +15,7 @@ const { Builder, By, until } = require('selenium-webdriver');
 const chrome = require('selenium-webdriver/chrome');
 const assert = require('assert');
 
-const SITE_URL = process.env.SITE_URL || 'http://localhost:5500';
+const { SITE_URL } = require('../lib/config');
 
 describe('SpendAgent live site - E2E', function () {
   this.timeout(30000);

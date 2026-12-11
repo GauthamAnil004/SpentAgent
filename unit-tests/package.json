@@ -1,0 +1,15 @@
+{
+  "name": "spendagent-unit-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Unit tests for the SpendAgent web frontend (jsdom) and backend (pytest)",
+  "scripts": {
+    "test": "mocha tests/*.test.js --timeout 10000 --reporter mochawesome --reporter-options reportDir=report,reportFilename=frontend-unit,json=true,html=false",
+    "test:console": "mocha tests/*.test.js --timeout 10000"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.0",
+    "mocha": "^10.4.0",
+    "mochawesome": "^7.1.3"
+  }
+}

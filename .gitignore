@@ -15,3 +15,12 @@ spendagent.db
 selenium-tests/node_modules/
 selenium-tests/mochawesome-report/
 selenium-tests/package-lock.json
+
+# Generated test output (added with the unit-test and load-test suites)
+selenium-tests/screenshots/
+load-tests/node_modules/
+load-tests/package-lock.json
+load-tests/reports/
+unit-tests/node_modules/
+unit-tests/package-lock.json
+unit-tests/report/

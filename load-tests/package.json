@@ -1,0 +1,13 @@
+{
+  "name": "spendagent-load-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Baseline load test for the SpendAgent API: 100 virtual users for 1 minute",
+  "scripts": {
+    "load": "node scripts/baseline-load-test.js"
+  },
+  "dependencies": {
+    "autocannon": "^7.15.0",
+    "exceljs": "^4.4.0"
+  }
+}
