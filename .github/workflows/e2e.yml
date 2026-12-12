@@ -1,0 +1,262 @@
+name: E2E Test Pipeline & Master Excel Report
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  selenium-web-tests:
+    name: 🌐 Selenium Web Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Install Selenium test dependencies
+        working-directory: selenium-tests
+        run: npm install
+
+      - name: Run 500 Selenium Web E2E tests & generate Excel report
+        working-directory: selenium-tests
+        run: |
+          python3 -m http.server 5500 --directory ../frontend >/tmp/frontend.log 2>&1 &
+          SRV_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5500 >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          SITE_URL=http://127.0.0.1:5500 EXCEL_OUT=mochawesome-report/selenium-web-report.xlsx npm run test:e2e-500
+          STATUS=$?
+          kill $SRV_PID || true
+          exit $STATUS
+
+      - name: Upload Selenium Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-web-report
+          path: selenium-tests/mochawesome-report/selenium-web-report.xlsx
+
+  appium-android-tests:
+    name: 📱 Appium Android Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Appium test dependencies
+        working-directory: mobile-tests
+        run: npm install
+
+      - name: Run 500 Appium Android tests & generate Excel report
+        working-directory: mobile-tests
+        run: EXCEL_OUT=report/appium-android-report.xlsx npm run test:e2e-500
+
+      - name: Upload Appium Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appium-android-report
+          path: mobile-tests/report/appium-android-report.xlsx
+
+  unit-api-tests:
+    name: 🧪 Unit API Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CI test dependencies
+        run: pip install -r ci-tests/requirements.txt
+
+      - name: Run 500 Unit API tests & generate Excel report
+        run: python ci-tests/run_suite.py unit --out ci-tests/reports/unit-test-report.xlsx
+
+      - name: Upload Unit API Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: ci-tests/reports/unit-test-report.xlsx
+
+  validation-tests:
+    name: ✅ Validation Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CI test dependencies
+        run: pip install -r ci-tests/requirements.txt
+
+      - name: Run 500 Validation tests & generate Excel report
+        run: python ci-tests/run_suite.py validation --out ci-tests/reports/validation-test-report.xlsx
+
+      - name: Upload Validation Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-test-report
+          path: ci-tests/reports/validation-test-report.xlsx
+
+  deployment-status-tests:
+    name: 🚀 Deployment Status Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CI test dependencies
+        run: pip install -r ci-tests/requirements.txt
+
+      - name: Run 500 Deployment Status tests & generate Excel report
+        run: python ci-tests/run_suite.py deployment --out ci-tests/reports/deployment-test-report.xlsx
+
+      - name: Upload Deployment Status Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-test-report
+          path: ci-tests/reports/deployment-test-report.xlsx
+
+  load-performance-tests:
+    name: ⚡ Load Performance Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CI test dependencies
+        run: pip install -r ci-tests/requirements.txt
+
+      - name: Run 500 Load Performance tests & generate Excel report
+        run: python ci-tests/run_suite.py load --out ci-tests/reports/load-test-report.xlsx
+
+      - name: Upload Load Performance Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-report
+          path: ci-tests/reports/load-test-report.xlsx
+
+  vulnerability-tests:
+    name: 🔒 Vulnerability Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CI test dependencies
+        run: pip install -r ci-tests/requirements.txt
+
+      - name: Run 500 Vulnerability tests & generate Excel report
+        run: python ci-tests/run_suite.py vulnerability --out ci-tests/reports/vulnerability-test-report.xlsx
+
+      - name: Upload Vulnerability Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vulnerability-test-report
+          path: ci-tests/reports/vulnerability-test-report.xlsx
+
+  full-e2e-tests:
+    name: 🔄 Full E2E Tests (500)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CI test dependencies
+        run: pip install -r ci-tests/requirements.txt
+
+      - name: Run 500 Full E2E tests & generate Excel report
+        run: python ci-tests/run_suite.py full_e2e --out ci-tests/reports/full-e2e-report.xlsx
+
+      - name: Upload Full E2E Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-e2e-report
+          path: ci-tests/reports/full-e2e-report.xlsx
+
+  compile-master-report:
+    name: 📊 Compile Master Excel Report & Upload
+    needs:
+      - selenium-web-tests
+      - appium-android-tests
+      - unit-api-tests
+      - validation-tests
+      - deployment-status-tests
+      - load-performance-tests
+      - vulnerability-tests
+      - full-e2e-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Excel compiler dependency
+        run: pip install openpyxl
+
+      - name: Download all 8 test report artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded-reports
+
+      - name: Compile Master Excel Report (4000 test cases)
+        run: python ci-tests/compile_master_report.py --artifacts-dir downloaded-reports --out master-report/SpendAgent_Master_E2E_Test_Report.xlsx
+
+      - name: Upload Master Excel Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: E2E-Master-Excel-Report
+          path: master-report/SpendAgent_Master_E2E_Test_Report.xlsx

@@ -117,8 +117,13 @@ const headerRow = (ws, values) => {
   const tot = mod.addRow(['TOTAL', total, passed, failed, `${passRate}%`, total ? Math.round(rows.reduce((s, r) => s + r.duration, 0) / total) : 0]);
   tot.font = { bold: true };
 
+  const argIdx = process.argv.indexOf('--out');
+  const explicitOut = (argIdx !== -1 && process.argv[argIdx + 1]) || process.env.EXCEL_OUT;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const out = path.join(root, 'mochawesome-report', `SpendAgent_Selenium_Test_Analysis_${stamp}.xlsx`);
+  const out = explicitOut
+    ? path.resolve(explicitOut)
+    : path.join(root, 'mochawesome-report', `SpendAgent_Selenium_Test_Analysis_${stamp}.xlsx`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
   await wb.xlsx.writeFile(out);
   console.log(`Excel report written: ${out}`);
   console.log(`${passed}/${total} passed (${passRate}%), ${failed} failed, ${skipped} skipped`);

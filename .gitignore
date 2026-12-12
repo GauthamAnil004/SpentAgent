@@ -24,3 +24,10 @@ load-tests/reports/
 unit-tests/node_modules/
 unit-tests/package-lock.json
 unit-tests/report/
+mobile-tests/node_modules/
+mobile-tests/package-lock.json
+mobile-tests/report/
+ci-tests/reports/
+ci-tests/__pycache__/
+downloaded-reports/
+master-report/

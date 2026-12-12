@@ -5,6 +5,7 @@
   "description": "Selenium E2E tests for the SpendAgent web frontend",
   "scripts": {
     "test": "mocha \"tests/*.test.js\" --timeout 30000 --reporter mochawesome --reporter-options reportDir=mochawesome-report,reportFilename=report,json=true,html=true,quiet=true",
+    "test:e2e-500": "node scripts/run-e2e-500.js",
     "test:local": "cross-env SITE_URL=http://localhost:5500 mocha \"tests/*.test.js\" --timeout 30000",
     "report:excel": "node scripts/make-excel-report.js"
   },

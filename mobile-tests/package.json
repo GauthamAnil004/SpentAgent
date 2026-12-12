@@ -2,11 +2,17 @@
   "name": "spendagent-appium-tests",
   "version": "1.0.0",
   "private": true,
-  "description": "Appium smoke test for the SpendAgentMobile Expo/React Native app",
+  "description": "Appium Android & SpendAgentMobile test suite (500 cases + Excel report)",
   "scripts": {
-    "test": "node test/login-screen.test.js"
+    "test": "node test/login-screen.test.js",
+    "test:e2e-500": "node scripts/run-e2e-500.js"
   },
   "dependencies": {
     "webdriverio": "^8.39.1"
+  },
+  "devDependencies": {
+    "exceljs": "^4.4.0",
+    "mocha": "^10.4.0",
+    "mochawesome": "^7.1.3"
   }
 }
